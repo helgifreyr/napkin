@@ -1,32 +1,67 @@
 #Requires -Version 5.1
-# Creates (or removes) a Startup shortcut that launches Scratchpad.ps1 at logon
-# with no console window. Run again after moving the repo.
+# Builds Scratchpad.exe and installs it per-user (no admin):
+#   exe        -> %LOCALAPPDATA%\Programs\Scratchpad\Scratchpad.exe
+#   Start menu -> Scratchpad
+#   autostart  -> HKCU Run key (on by default for a fresh install; toggle from the tray menu)
+# Notes and settings live in %APPDATA%\Scratchpad and are never touched by (un)install.
 param([switch]$Uninstall)
+$ErrorActionPreference = 'Stop'
 
-$startup  = [Environment]::GetFolderPath('Startup')
-$lnkPath  = Join-Path $startup 'Scratchpad.lnk'
-$script   = Join-Path $PSScriptRoot 'Scratchpad.ps1'
+$appDir  = Join-Path $env:LOCALAPPDATA 'Programs\Scratchpad'
+$exe     = Join-Path $appDir 'Scratchpad.exe'
+$built   = Join-Path $PSScriptRoot 'bin\Scratchpad.exe'
+$menuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Scratchpad.lnk'
+$runKey  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
-# Clean up the old VBScript-based launcher if it's still around.
-Get-ChildItem $startup -Filter '*LaunchPad*.lnk' -ErrorAction SilentlyContinue | ForEach-Object {
-    Remove-Item $_.FullName -Force
-    Write-Host "Removed old launcher: $($_.Name)"
+function Stop-Scratchpad {
+    $procs = @(Get-Process Scratchpad -ErrorAction SilentlyContinue)
+    if ($procs) {
+        # Ask it to save and exit cleanly, then force it if it doesn't.
+        $signaller = @($built, $exe) | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($signaller) { Start-Process $signaller -ArgumentList '--quit' -Wait }
+        $procs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
+        $procs | Where-Object { -not $_.HasExited } | Stop-Process -Force
+    }
+    # The old PowerShell-based version
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object CommandLine -match 'Scratchpad\.ps1' |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+}
+
+function Remove-LegacyLaunchers {
+    $startup = [Environment]::GetFolderPath('Startup')
+    Get-ChildItem $startup -Filter '*.lnk' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '*LaunchPad*' -or $_.Name -eq 'Scratchpad.lnk' } |
+        ForEach-Object { Remove-Item $_.FullName -Force; Write-Host "Removed old launcher: $($_.Name)" }
 }
 
 if ($Uninstall) {
-    if (Test-Path $lnkPath) { Remove-Item $lnkPath -Force; Write-Host "Removed $lnkPath" }
+    Stop-Scratchpad
+    Remove-LegacyLaunchers
+    Remove-ItemProperty $runKey -Name Scratchpad -ErrorAction SilentlyContinue
+    Remove-Item $menuLnk -Force -ErrorAction SilentlyContinue
+    Remove-Item $appDir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "Uninstalled. Notes and settings are kept in $env:APPDATA\Scratchpad"
     return
 }
 
-# conhost --headless runs PowerShell without ever creating a visible console,
-# which is what the old VBS wrapper was for.
-$ps  = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+& (Join-Path $PSScriptRoot 'build.ps1')
+
+$freshInstall = -not (Test-Path $exe)
+Stop-Scratchpad
+Remove-LegacyLaunchers
+
+New-Item -ItemType Directory -Force $appDir | Out-Null
+Copy-Item $built $exe -Force
+
 $sh  = New-Object -ComObject WScript.Shell
-$lnk = $sh.CreateShortcut($lnkPath)
-$lnk.TargetPath       = Join-Path $env:SystemRoot 'System32\conhost.exe'
-$lnk.Arguments        = "--headless `"$ps`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
-$lnk.WorkingDirectory = $PSScriptRoot
-$lnk.WindowStyle      = 7   # minimized
-$lnk.Description      = 'Floating scratchpad (Ctrl+Shift+Space)'
+$lnk = $sh.CreateShortcut($menuLnk)
+$lnk.TargetPath       = $exe
+$lnk.WorkingDirectory = $appDir
+$lnk.Description      = 'Floating scratchpad'
 $lnk.Save()
-Write-Host "Installed $lnkPath"
+
+if ($freshInstall) { Set-ItemProperty $runKey -Name Scratchpad -Value "`"$exe`"" }
+
+Start-Process $exe
+Write-Host "Installed $exe"

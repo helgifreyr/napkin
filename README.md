@@ -1,28 +1,33 @@
 # Scratchpad
 
-A tiny always-on-top, semi-transparent notepad for Windows, written in PowerShell + WinForms.
+A tiny always-on-top, semi-transparent notepad for Windows that lives in the tray.
 
 | Key | Action |
 | --- | --- |
-| `Ctrl+Shift+Space` | Show / hide (global hotkey) |
+| `Ctrl+Shift+Space` | Show / hide (global hotkey, configurable) |
 | `Esc` | Hide |
 | `Ctrl+Q` | Quit |
-| Alt+drag, middle-drag, or drag the border | Move |
+| `Ctrl+Backspace` | Delete previous word |
+| Alt+drag, middle-drag, or drag the margin | Move |
 | Drag edges/corners | Resize |
 
-Notes auto-save (UTF-8) to `Desktop\scratchpad.txt`. Pass `-SavePath` to use another file.
+Tray icon: left-click toggles the pad. Right-click opens a menu with Settings (hotkey, opacity, font, notes file), Open notes folder, Start with Windows, and Quit.
 
 ## Install
 
 ```powershell
-.\install.ps1            # adds a Startup shortcut, launches at logon
-.\install.ps1 -Uninstall # removes it
+.\install.ps1             # build, install per-user, enable autostart, launch
+.\install.ps1 -Uninstall  # remove exe, Start menu entry and autostart (keeps notes)
 ```
 
-The shortcut runs `conhost.exe --headless powershell.exe ... -File Scratchpad.ps1`, so no console window flashes.
-Re-run `install.ps1` if you move the folder.
+No admin rights or SDK needed. `build.ps1` compiles `src\*.cs` with the .NET Framework 4.x `csc.exe` that ships with Windows, so only C# 5 syntax works.
 
-## Troubleshooting
+| What | Where |
+| --- | --- |
+| Program | `%LOCALAPPDATA%\Programs\Scratchpad\Scratchpad.exe` |
+| Notes | `%APPDATA%\Scratchpad\notes.txt` (UTF-8, atomic saves) |
+| Settings | `%APPDATA%\Scratchpad\settings.json` |
+| Log | `%LOCALAPPDATA%\Scratchpad\scratchpad.log` |
+| Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Scratchpad` |
 
-Log: `%LOCALAPPDATA%\Scratchpad\scratchpad.log`. It records startup, save errors, and hotkey registration failures.
-Only one instance runs at a time; extra launches exit immediately.
+Launching the exe while it's already running shows the existing pad. `Scratchpad.exe --quit` asks the running copy to save and exit.
