@@ -119,7 +119,6 @@ $box = New-Object Windows.Forms.TextBox -Property @{
     ForeColor = [Drawing.ColorTranslator]::FromHtml('#E8E8E8')
     Font = New-Object Drawing.Font('Consolas', 12)
     AcceptsTab = $true
-    ScrollBars = 'Vertical'
 }
 
 try { $box.Text = Read-Notes } catch { Write-Log "Load failed: $($_.Exception.Message)" }
