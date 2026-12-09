@@ -12,7 +12,7 @@ namespace Napkin
     {
         const int HotkeyId = 1;
         const int ResizeBorder = 8;
-        const int DogEarSize = 12;
+        const int DogEarSize = 16;
 
         readonly Settings settings;
         readonly TextBox box;
@@ -38,7 +38,8 @@ namespace Napkin
             ShowInTaskbar = false;
             BackColor = Theme.Paper;
             TransparencyKey = Theme.SeeThrough;
-            Padding = new Padding(12); // margin + grab area for moving/resizing
+            // Margin + grab area for moving/resizing; top and right make room for the folded corner.
+            Padding = new Padding(12, DogEarSize, DogEarSize, 12);
             KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
             Bounds = InitialBounds();
