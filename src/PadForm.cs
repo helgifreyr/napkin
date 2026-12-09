@@ -22,11 +22,18 @@ namespace Napkin
         Font padFont;
         bool dirty, loading, quitting;
         bool saveBlocked; // set when the notes file exists but couldn't be read; avoids overwriting it
+        bool saveFailing; // the last save attempt failed; retrying
+        FileUtil.Stamp notesStamp; // the notes file as Napkin last loaded or wrote it
+        bool hotkeyRegistered;
+        int modalDepth;
+        bool quitAfterModal;
         bool dragging, dogEarHot;
         Point dragStart, formStart;
 
         public event EventHandler QuitRequested;
         public event EventHandler SettingsChanged;
+        /// Something the user should know about (save failures, outside changes). Shown as a tray balloon.
+        public event Action<string> Notice;
 
         public PadForm(Settings settings)
         {
@@ -89,11 +96,32 @@ namespace Napkin
             if (settings.WindowWidth > 0 && settings.WindowHeight > 0)
             {
                 var saved = new Rectangle(settings.WindowX, settings.WindowY, settings.WindowWidth, settings.WindowHeight);
-                if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(saved))) return saved;
+                if (IsOnScreen(saved)) return saved;
             }
-            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            var size = new Size(450, 320);
+            return Centered(Screen.PrimaryScreen.WorkingArea, new Size(450, 320));
+        }
+
+        /// Enough of the window is on some screen to see it and grab it.
+        static bool IsOnScreen(Rectangle r)
+        {
+            int needW = Math.Min(100, r.Width), needH = Math.Min(50, r.Height);
+            return Screen.AllScreens.Any(sc =>
+            {
+                Rectangle i = Rectangle.Intersect(sc.WorkingArea, r);
+                return i.Width >= needW && i.Height >= needH;
+            });
+        }
+
+        static Rectangle Centered(Rectangle wa, Size size)
+        {
+            size = new Size(Math.Min(size.Width, wa.Width), Math.Min(size.Height, wa.Height));
             return new Rectangle(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2, size.Width, size.Height);
+        }
+
+        /// After a monitor is unplugged or rearranged, bring the napkin back to where the mouse is.
+        void EnsureOnScreen()
+        {
+            if (!IsOnScreen(Bounds)) Bounds = Centered(Screen.FromPoint(Cursor.Position).WorkingArea, Size);
         }
 
         public void EnsureHandle()
@@ -121,7 +149,8 @@ namespace Napkin
             Rectangle r = DogEarRect;
             using (var hole = new SolidBrush(Theme.SeeThrough))
                 g.FillPolygon(hole, new[] { new Point(r.Left, r.Top), new Point(r.Right, r.Top), new Point(r.Right, r.Bottom) });
-            using (var fold = new SolidBrush(dogEarHot ? Theme.Ink : Theme.Fold))
+            Color c = dogEarHot ? Theme.Ink : (saveBlocked || saveFailing) ? Theme.Warn : Theme.Fold;
+            using (var fold = new SolidBrush(c))
                 g.FillPolygon(fold, new[] { new Point(r.Left, r.Top), new Point(r.Left, r.Bottom), new Point(r.Right, r.Bottom) });
         }
 
@@ -136,7 +165,8 @@ namespace Napkin
         public bool RegisterHotkey(int mods, int key)
         {
             Native.UnregisterHotKey(Handle, HotkeyId);
-            if (Native.RegisterHotKey(Handle, HotkeyId, mods | Native.MOD_NOREPEAT, key)) return true;
+            hotkeyRegistered = Native.RegisterHotKey(Handle, HotkeyId, mods | Native.MOD_NOREPEAT, key);
+            if (hotkeyRegistered) return true;
             Log.Write("RegisterHotKey failed for " + Hotkeys.Describe(mods, key) +
                       " (Win32 error " + Marshal.GetLastWin32Error() + ")");
             return false;
@@ -145,10 +175,11 @@ namespace Napkin
         /// Switches to a new hotkey, keeping the old one if the new one is taken.
         public bool TryChangeHotkey(int mods, int key)
         {
-            if (mods == settings.HotkeyModifiers && key == settings.HotkeyKey) return true;
+            bool same = mods == settings.HotkeyModifiers && key == settings.HotkeyKey;
+            if (same && hotkeyRegistered) return true;
             if (!RegisterHotkey(mods, key))
             {
-                RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey);
+                if (!same) RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey);
                 return false;
             }
             settings.HotkeyModifiers = mods;
@@ -165,7 +196,8 @@ namespace Napkin
             if (m.Msg == Native.WM_NCHITTEST)
             {
                 base.WndProc(ref m);
-                Point pos = PointToClient(new Point(m.LParam.ToInt32()));
+                // Signed 16-bit x/y packed in the low dword; ToInt32() throws for negative coordinates on 64-bit.
+                Point pos = PointToClient(new Point(unchecked((int)m.LParam.ToInt64())));
                 if (DogEarRect.Contains(pos)) { m.Result = (IntPtr)1; return; } // HTCLIENT: clickable, not a resize corner
                 int b = ResizeBorder, w = ClientSize.Width, h = ClientSize.Height;
                 if (pos.X <= b && pos.Y <= b) m.Result = (IntPtr)13;           // top-left
@@ -194,6 +226,7 @@ namespace Napkin
 
         public void ShowPad()
         {
+            if (!Visible) EnsureOnScreen();
             Show();
             Activate();
             Native.SetForegroundWindow(Handle);
@@ -280,8 +313,42 @@ namespace Napkin
             }
             RememberBounds();
             SaveNotes();
+            if (dirty)
+            {
+                // Couldn't save to the notes file: don't let the text die with the process.
+                string rescued = Rescue(box.Text);
+                Log.Write(rescued != null ? "Unsaved notes written to " + rescued : "Unsaved notes could not be written anywhere");
+            }
             Native.UnregisterHotKey(Handle, HotkeyId);
             base.OnFormClosing(e);
+        }
+
+        // ---- Dialogs (font, notes file) -------------------------------------------------
+
+        public bool InModal { get { return modalDepth > 0; } }
+        public bool QuitPending { get { return quitAfterModal; } }
+
+        /// Runs a dialog; a quit requested meanwhile (tray, installer) happens once it closes.
+        public DialogResult RunModal(CommonDialog d)
+        {
+            modalDepth++;
+            try { return d.ShowDialog(this); }
+            finally
+            {
+                modalDepth--;
+                if (modalDepth == 0 && quitAfterModal)
+                    BeginInvoke(new Action(delegate
+                    {
+                        EventHandler h = QuitRequested;
+                        if (h != null) h(this, EventArgs.Empty);
+                    }));
+            }
+        }
+
+        public void QuitWhenDialogCloses()
+        {
+            SaveNotes();
+            quitAfterModal = true;
         }
 
         // ---- Notes persistence ----------------------------------------------------------
@@ -296,42 +363,123 @@ namespace Napkin
                 for (int attempt = 0; attempt < 5; attempt++)
                 {
                     try { text = FileUtil.ReadText(path); last = null; break; }
+                    catch (InvalidDataException ex) { last = ex; break; } // not text: retrying won't help
                     catch (Exception ex) { last = ex; System.Threading.Thread.Sleep(200); }
                 }
                 if (last != null)
                 {
                     saveBlocked = true;
+                    text = "";
                     Log.Write("Couldn't read notes, saving disabled to protect the file: " + last.Message);
                     MessageBox.Show("Couldn't read " + path + ":\n" + last.Message +
-                                    "\n\nSaving is disabled until the next restart so the file isn't overwritten.",
+                                    "\n\nThe napkin is read-only so the file isn't overwritten. " +
+                                    "Pick another notes file on the back of the napkin, or restart Napkin once the file is readable.",
                                     "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
+            notesStamp = FileUtil.Stamp.Of(path);
             loading = true;
             box.Text = text;
+            box.ReadOnly = saveBlocked;
             loading = false;
             dirty = false;
+            SetSaveFailing(false, null);
+            Invalidate(DogEarRect);
         }
 
-        public void SaveNotes()
+        /// Saves pending edits. Returns false if they couldn't be saved (they stay pending and are retried).
+        public bool SaveNotes()
         {
             saveTimer.Stop();
-            if (!dirty || saveBlocked) return;
+            if (!dirty || saveBlocked) return !dirty;
+            string path = settings.GetNotesPath();
             try
             {
-                FileUtil.WriteAtomic(settings.GetNotesPath(), box.Text);
+                FileUtil.Stamp now = FileUtil.Stamp.Of(path);
+                if (now.Exists && !now.SameAs(notesStamp))
+                {
+                    // The file changed (or appeared, e.g. a synced or network drive came online) since
+                    // Napkin last read or wrote it. Don't overwrite it: keep what was typed in a side file
+                    // and show the file's current contents.
+                    string side = Rescue(box.Text);
+                    if (side == null) throw new IOException("couldn't write a side copy of your text");
+                    Log.Write("Notes file changed outside Napkin; typed text saved to " + side);
+                    LoadNotes(path);
+                    RaiseNotice(Path.GetFileName(path) + " was changed outside Napkin, so it was reloaded. " +
+                                "What you had typed is in " + side);
+                    return true;
+                }
+                FileUtil.WriteAtomic(path, box.Text);
+                notesStamp = FileUtil.Stamp.Of(path);
                 dirty = false;
+                SetSaveFailing(false, null);
+                return true;
             }
             catch (Exception ex)
             {
-                Log.Write("Save failed: " + ex.Message);
+                SetSaveFailing(true, ex.Message);
+                saveTimer.Interval = 3000; // keep retrying while there are unsaved edits
+                saveTimer.Start();
+                return false;
             }
+        }
+
+        void SetSaveFailing(bool failing, string error)
+        {
+            if (failing == saveFailing) return;
+            saveFailing = failing;
+            Invalidate(DogEarRect);
+            if (failing)
+            {
+                Log.Write("Save failed: " + error);
+                RaiseNotice("Couldn't save notes: " + error + " Napkin keeps retrying, and writes a side copy if you quit before it works.");
+            }
+            else
+            {
+                saveTimer.Interval = 500;
+                Log.Write("Saving works again");
+            }
+        }
+
+        void RaiseNotice(string message)
+        {
+            Action<string> h = Notice;
+            if (h != null) h(message);
+        }
+
+        /// Writes text next to the notes file (or in the data folder, or %TEMP%) under a new name.
+        /// Returns the path, or null if nowhere was writable.
+        string Rescue(string text)
+        {
+            string name = "napkin-unsaved-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt";
+            var dirs = new System.Collections.Generic.List<string>();
+            try { dirs.Add(Path.GetDirectoryName(settings.GetNotesPath())); } catch { }
+            dirs.Add(Settings.DataDir);
+            dirs.Add(Path.GetTempPath());
+            foreach (string dir in dirs)
+            {
+                if (string.IsNullOrEmpty(dir)) continue;
+                try
+                {
+                    string target = Path.Combine(dir, name);
+                    FileUtil.WriteAtomic(target, text);
+                    return target;
+                }
+                catch { }
+            }
+            return null;
         }
 
         /// Switches to another notes file: loads it if it exists, otherwise writes the current text there.
         public void ChangeNotesPath(string newPath)
         {
-            SaveNotes();
+            if (!SaveNotes())
+            {
+                MessageBox.Show("The current notes couldn't be saved, so the notes file wasn't switched " +
+                                "(that would lose your latest edits).",
+                                "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             settings.NotesPath = newPath;
             string full = settings.GetNotesPath();
             if (File.Exists(full))
@@ -341,10 +489,13 @@ namespace Napkin
             else
             {
                 saveBlocked = false;
+                box.ReadOnly = false;
+                notesStamp = FileUtil.Stamp.Of(full);
                 dirty = true;
                 SaveNotes();
             }
             settings.Save();
+            Invalidate(DogEarRect);
             Log.Write("Notes file is now " + full);
         }
 

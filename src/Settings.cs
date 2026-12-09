@@ -40,33 +40,74 @@ namespace Napkin
         public static string DefaultNotesPath { get { return Path.Combine(DataDir, "notes.txt"); } }
         public static bool Exists { get { return File.Exists(FilePath); } }
 
-        public string GetNotesPath() { return Environment.ExpandEnvironmentVariables(NotesPath); }
+        /// Expands environment variables; a relative path is taken relative to the data folder
+        /// (the app's working folder at logon is System32, which would be a bad place for notes).
+        public string GetNotesPath()
+        {
+            string p = Environment.ExpandEnvironmentVariables(NotesPath);
+            try { if (!Path.IsPathRooted(p)) p = Path.GetFullPath(Path.Combine(DataDir, p)); }
+            catch (ArgumentException) { }
+            return p;
+        }
+
+        /// Set when settings.json existed but couldn't be read. The broken file is kept as BackupPath.
+        [ScriptIgnore] public string LoadError { get; private set; }
+        [ScriptIgnore] public string BackupPath { get; private set; }
 
         /// The app used to be called Scratchpad; carry its data folder over on first run.
+        /// If the folder can't be moved (a file is locked), copy what's there instead, and
+        /// if even that fails, keep using the old notes file where it is.
         public static void MigrateFromScratchpad()
         {
             string oldDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Scratchpad");
+            string oldNotes = Path.Combine(oldDir, "notes.txt");
             if (Directory.Exists(DataDir) || !Directory.Exists(oldDir)) return;
             try
             {
                 Directory.Move(oldDir, DataDir);
-                Settings s = Load();
-                if (string.Equals(s.GetNotesPath(), Path.Combine(oldDir, "notes.txt"), StringComparison.OrdinalIgnoreCase))
-                {
-                    s.NotesPath = DefaultNotesPath;
-                    s.Save();
-                }
                 Log.Write("Moved data from " + oldDir + " to " + DataDir);
             }
             catch (Exception ex)
             {
-                Log.Write("Couldn't move data from " + oldDir + ": " + ex.Message);
+                Log.Write("Couldn't move data from " + oldDir + " (" + ex.Message + "), copying instead");
+                Directory.CreateDirectory(DataDir);
+                CopyIfPresent(Path.Combine(oldDir, "settings.json"), FilePath);
+                if (!CopyIfPresent(oldNotes, DefaultNotesPath) && File.Exists(oldNotes))
+                {
+                    Settings keep = Load();
+                    keep.NotesPath = oldNotes;
+                    keep.Save();
+                    Log.Write("Couldn't copy notes either; still using " + oldNotes);
+                    return;
+                }
+            }
+            Settings s = Load();
+            if (string.Equals(s.GetNotesPath(), oldNotes, StringComparison.OrdinalIgnoreCase))
+            {
+                s.NotesPath = DefaultNotesPath;
+                s.Save();
+            }
+        }
+
+        static bool CopyIfPresent(string from, string to)
+        {
+            try
+            {
+                if (!File.Exists(from)) return false;
+                File.Copy(from, to, false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Couldn't copy " + from + ": " + ex.Message);
+                return false;
             }
         }
 
         public static Settings Load()
         {
             Settings s = null;
+            string error = null, backup = null;
             try
             {
                 if (File.Exists(FilePath))
@@ -74,9 +115,21 @@ namespace Napkin
             }
             catch (Exception ex)
             {
-                Log.Write("Couldn't read settings, using defaults: " + ex.Message);
+                error = ex.Message;
+                s = null;
+                // Keep the broken file so a hand-edited notes path etc. isn't lost when defaults are saved over it.
+                try
+                {
+                    backup = FilePath + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                    File.Copy(FilePath, backup, true);
+                }
+                catch { backup = null; }
+                Log.Write("Couldn't read settings, using defaults: " + ex.Message +
+                          (backup != null ? " (kept a copy as " + backup + ")" : ""));
             }
             if (s == null) s = new Settings();
+            s.LoadError = error;
+            s.BackupPath = backup;
             s.Sanitize();
             return s;
         }
@@ -99,7 +152,7 @@ namespace Napkin
                 var js = new JavaScriptSerializer();
                 var lines = new List<string>();
                 foreach (PropertyInfo p in GetType().GetProperties())
-                    if (p.CanWrite)
+                    if (p.GetSetMethod() != null && !p.IsDefined(typeof(ScriptIgnoreAttribute), false))
                         lines.Add("  " + js.Serialize(p.Name) + ": " + js.Serialize(p.GetValue(this, null)));
                 FileUtil.WriteAtomic(FilePath, "{\r\n" + string.Join(",\r\n", lines) + "\r\n}\r\n");
             }

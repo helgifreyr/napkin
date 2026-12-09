@@ -198,7 +198,7 @@ namespace Napkin
             using (var d = new FontDialog { FontMustExist = true, ShowEffects = false, AllowVerticalFonts = false })
             {
                 try { d.Font = new Font(settings.FontName, settings.FontSize); } catch { }
-                if (d.ShowDialog(pad) != DialogResult.OK) return;
+                if (pad.RunModal(d) != DialogResult.OK || pad.QuitPending) return;
                 settings.FontName = d.Font.Name;
                 settings.FontSize = d.Font.SizeInPoints;
                 pad.ApplyAppearance();
@@ -223,7 +223,7 @@ namespace Napkin
                     d.FileName = Path.GetFileName(cur);
                 }
                 catch { }
-                if (d.ShowDialog(pad) != DialogResult.OK) return;
+                if (pad.RunModal(d) != DialogResult.OK || pad.QuitPending) return;
                 pad.ChangeNotesPath(d.FileName);
                 UpdateValues();
             }

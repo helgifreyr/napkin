@@ -28,9 +28,17 @@ namespace Napkin
                 settings.Save();
             }
 
+            if (settings.LoadError != null)
+            {
+                MessageBox.Show("settings.json couldn't be read, so Napkin is using default settings.\n" + settings.LoadError +
+                                (settings.BackupPath != null ? "\n\nThe broken file was kept as " + settings.BackupPath : ""),
+                                "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
             pad = new PadForm(settings);
             pad.QuitRequested += delegate { Quit(); };
             pad.SettingsChanged += delegate { UpdateTrayText(); };
+            pad.Notice += ShowNotice;
             pad.EnsureHandle();
             if (!pad.RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey))
             {
@@ -82,6 +90,16 @@ namespace Napkin
             else pad.ShowPad();
         }
 
+        void ShowNotice(string message)
+        {
+            if (tray == null) // still starting up: no tray icon yet
+            {
+                MessageBox.Show(message, "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            tray.ShowBalloonTip(10000, "Napkin", message, ToolTipIcon.Warning);
+        }
+
         void UpdateTrayText()
         {
             string text = "Napkin (" + Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ")";
@@ -123,6 +141,12 @@ namespace Napkin
         void Quit()
         {
             if (quitting) return;
+            if (pad.InModal)
+            {
+                // A font/file dialog is open; closing the pad under it would crash. Save now, quit when it closes.
+                pad.QuitWhenDialogCloses();
+                return;
+            }
             quitting = true;
             showWait.Unregister(null);
             settingsWait.Unregister(null);

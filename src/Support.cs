@@ -56,34 +56,75 @@ namespace Napkin
         static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
-        /// Writes to a temp file and swaps it in, so a crash never leaves a half-written file.
+        /// Writes to a temp file, flushes it to disk and swaps it in, so a crash or power cut
+        /// leaves either the old file or the new one, never a half-written one.
         public static void WriteAtomic(string path, string text)
         {
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             string tmp = path + ".tmp";
-            File.WriteAllText(tmp, text, Utf8NoBom);
+            byte[] bytes = Utf8NoBom.GetBytes(text);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(true);
+            }
             if (!File.Exists(path)) { File.Move(tmp, path); return; }
             try
             {
                 File.Replace(tmp, path, null);
             }
-            catch (IOException)
+            catch (Exception ex)
             {
+                if (!(ex is IOException || ex is UnauthorizedAccessException)) throw;
                 // Some sync clients/filters reject ReplaceFile; fall back to a plain overwrite.
                 File.Copy(tmp, path, true);
                 File.Delete(tmp);
             }
         }
 
-        /// Reads UTF-8 (with or without BOM); falls back to the ANSI code page for files
-        /// written by the old PowerShell version.
+        /// Reads UTF-8 (with or without BOM) or UTF-16 (with BOM); falls back to the ANSI code page
+        /// for files written by the old PowerShell version. Throws InvalidDataException for files that
+        /// don't look like text, so the caller can refuse to overwrite them.
         public static string ReadText(string path)
         {
             byte[] bytes = File.ReadAllBytes(path);
-            int start = (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
-            try { return StrictUtf8.GetString(bytes, start, bytes.Length - start); }
-            catch (DecoderFallbackException) { return Encoding.Default.GetString(bytes); }
+            string text;
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                text = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+                text = Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            else
+            {
+                int start = (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
+                try { text = StrictUtf8.GetString(bytes, start, bytes.Length - start); }
+                catch (DecoderFallbackException) { text = Encoding.Default.GetString(bytes); }
+            }
+            if (text.IndexOf('\0') >= 0)
+                throw new InvalidDataException("it doesn't look like a plain text file");
+            return text;
+        }
+
+        /// What a file looked like at a moment in time, to notice when something else changes it.
+        public struct Stamp
+        {
+            public bool Exists;
+            public DateTime Modified;
+            public long Length;
+
+            public static Stamp Of(string path)
+            {
+                var fi = new FileInfo(path);
+                fi.Refresh();
+                var s = new Stamp { Exists = fi.Exists };
+                if (s.Exists) { s.Modified = fi.LastWriteTimeUtc; s.Length = fi.Length; }
+                return s;
+            }
+
+            public bool SameAs(Stamp o)
+            {
+                return Exists == o.Exists && (!Exists || (Modified == o.Modified && Length == o.Length));
+            }
         }
     }
 
@@ -133,10 +174,20 @@ namespace Napkin
             catch (Exception ex) { Log.Write("Couldn't update autostart: " + ex.Message); }
         }
 
-        /// Keeps the Run entry pointing at this exe if it was moved.
+        /// Repairs the Run entry if the exe it points at is gone (e.g. the install moved).
+        /// Leaves a working entry alone, so running a dev build doesn't take over autostart.
         public static void RefreshPath()
         {
-            if (IsEnabled) Set(true);
+            try
+            {
+                string current;
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                    current = k == null ? null : k.GetValue(ValueName) as string;
+                if (current == null) return;
+                string target = current.Trim().Trim('"');
+                if (!File.Exists(target)) Set(true);
+            }
+            catch (Exception ex) { Log.Write("Couldn't check autostart: " + ex.Message); }
         }
     }
 }
