@@ -19,7 +19,7 @@ function Stop-Running {
     foreach ($p in @(Get-Process Napkin, Scratchpad -ErrorAction SilentlyContinue)) {
         # Ask each running copy to save and exit cleanly (its own exe understands --quit), then force it.
         try { Start-Process $p.Path -ArgumentList '--quit' -Wait } catch { }
-        $p | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
+        try { if (-not $p.HasExited) { $p.WaitForExit(5000) | Out-Null } } catch { }
         if (-not $p.HasExited) { $p | Stop-Process -Force }
     }
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |

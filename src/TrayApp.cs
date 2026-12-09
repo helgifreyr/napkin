@@ -7,19 +7,17 @@ using System.Windows.Forms;
 
 namespace Napkin
 {
-    /// Owns the tray icon, the pad window and the settings dialog. No main form: the app
-    /// lives in the tray until Quit.
+    /// Owns the tray icon and the napkin window. No main form: the app lives in the tray until Quit.
     class TrayApp : ApplicationContext
     {
         readonly Settings settings;
         readonly PadForm pad;
         readonly NotifyIcon tray;
         readonly ToolStripMenuItem autostartItem;
-        readonly RegisteredWaitHandle showWait, quitWait;
-        SettingsForm settingsForm;
+        readonly RegisteredWaitHandle showWait, settingsWait, quitWait;
         bool quitting;
 
-        public TrayApp(EventWaitHandle showEvent, EventWaitHandle quitEvent)
+        public TrayApp(EventWaitHandle showEvent, EventWaitHandle settingsEvent, EventWaitHandle quitEvent, bool openSettings)
         {
             Settings.MigrateFromScratchpad();
             bool firstRun = !Settings.Exists;
@@ -32,11 +30,12 @@ namespace Napkin
 
             pad = new PadForm(settings);
             pad.QuitRequested += delegate { Quit(); };
+            pad.SettingsChanged += delegate { UpdateTrayText(); };
             pad.EnsureHandle();
             if (!pad.RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey))
             {
                 MessageBox.Show(Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) +
-                                " is already used by another app.\nPick another hotkey from the tray icon's Settings.",
+                                " is already used by another app.\nPick another one on the back of the napkin (tray icon > Settings).",
                                 "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
@@ -44,7 +43,7 @@ namespace Napkin
             var showItem = new ToolStripMenuItem("Show / hide", null, delegate { TogglePadFromTray(); });
             showItem.Font = new Font(showItem.Font, FontStyle.Bold);
             menu.Items.Add(showItem);
-            menu.Items.Add("Settings…", null, delegate { ShowSettings(); });
+            menu.Items.Add("Settings…", null, delegate { pad.ShowSettings(); });
             menu.Items.Add("Open notes folder", null, delegate { OpenNotesFolder(); });
             autostartItem = new ToolStripMenuItem("Start with Windows", null, delegate { Autostart.Set(!Autostart.IsEnabled); });
             menu.Items.Add(autostartItem);
@@ -63,11 +62,15 @@ namespace Napkin
 
             Autostart.RefreshPath();
 
-            // Signals from a second launch ("show") or from the installer ("--quit").
+            // Signals from a second launch (plain or --settings) or from the installer (--quit).
             showWait = ThreadPool.RegisterWaitForSingleObject(showEvent,
                 delegate { pad.BeginInvoke(new Action(pad.ShowPad)); }, null, -1, false);
+            settingsWait = ThreadPool.RegisterWaitForSingleObject(settingsEvent,
+                delegate { pad.BeginInvoke(new Action(pad.ShowSettings)); }, null, -1, false);
             quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent,
                 delegate { pad.BeginInvoke(new Action(Quit)); }, null, -1, true);
+
+            if (openSettings) pad.BeginInvoke(new Action(pad.ShowSettings));
 
             Log.Write("Started (pid " + Process.GetCurrentProcess().Id + ", notes: " + settings.GetNotesPath() + ")");
         }
@@ -83,65 +86,6 @@ namespace Napkin
         {
             string text = "Napkin (" + Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ")";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
-        }
-
-        void ShowSettings()
-        {
-            if (settingsForm != null) { settingsForm.Activate(); return; }
-            var dlg = new SettingsForm(settings, Autostart.IsEnabled);
-            settingsForm = dlg;
-            try
-            {
-                dlg.OpacityPreview += o => pad.PreviewOpacity(o);
-                if (dlg.ShowDialog() == DialogResult.OK) Apply(dlg);
-                else pad.ApplyAppearance(); // undo the opacity preview
-            }
-            finally
-            {
-                settingsForm = null;
-                dlg.Dispose();
-            }
-        }
-
-        void Apply(SettingsForm d)
-        {
-            if (d.HotkeyModifiers != settings.HotkeyModifiers || d.HotkeyKey != settings.HotkeyKey)
-            {
-                if (pad.RegisterHotkey(d.HotkeyModifiers, d.HotkeyKey))
-                {
-                    settings.HotkeyModifiers = d.HotkeyModifiers;
-                    settings.HotkeyKey = d.HotkeyKey;
-                }
-                else
-                {
-                    pad.RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey);
-                    MessageBox.Show(Hotkeys.Describe(d.HotkeyModifiers, d.HotkeyKey) + " is already used by another app. Keeping " +
-                                    Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ".",
-                                    "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
-
-            settings.Opacity = d.PadOpacity;
-            settings.FontName = d.PadFont.Name;
-            settings.FontSize = d.PadFont.SizeInPoints;
-            pad.ApplyAppearance();
-
-            if (!SamePath(d.NotesPath, settings.NotesPath)) pad.ChangeNotesPath(d.NotesPath);
-
-            Autostart.Set(d.StartWithWindows);
-            settings.Save();
-            UpdateTrayText();
-        }
-
-        static bool SamePath(string a, string b)
-        {
-            try
-            {
-                return string.Equals(Path.GetFullPath(Environment.ExpandEnvironmentVariables(a)),
-                                     Path.GetFullPath(Environment.ExpandEnvironmentVariables(b)),
-                                     StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
         }
 
         void OpenNotesFolder()
@@ -181,6 +125,7 @@ namespace Napkin
             if (quitting) return;
             quitting = true;
             showWait.Unregister(null);
+            settingsWait.Unregister(null);
             quitWait.Unregister(null);
             pad.Shutdown();
             settings.Save();

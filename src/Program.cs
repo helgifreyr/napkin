@@ -8,8 +8,12 @@ namespace Napkin
     {
         const string MutexName = @"Local\Napkin";
         const string ShowEventName = @"Local\Napkin.Show";
+        const string SettingsEventName = @"Local\Napkin.Settings";
         const string QuitEventName = @"Local\Napkin.Quit";
 
+        /// Napkin.exe               start, or show the running napkin
+        /// Napkin.exe --settings    start, or show the running napkin flipped to its settings side
+        /// Napkin.exe --quit        ask the running napkin to save and exit (used by the installer)
         [STAThread]
         static int Main(string[] args)
         {
@@ -19,21 +23,21 @@ namespace Napkin
                 IconArt.WriteIco(args[1]);
                 return 0;
             }
-            // Ask a running instance to save and exit (used by the installer).
             if (args.Length == 1 && args[0] == "--quit")
             {
                 Signal(QuitEventName);
                 return 0;
             }
+            bool openSettings = args.Length == 1 && args[0] == "--settings";
 
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
             {
                 if (!createdNew)
                 {
-                    // Already running: let it take focus and ask it to show the pad.
+                    // Already running: let it take focus and ask it to show itself.
                     Native.AllowSetForegroundWindow(-1);
-                    Signal(ShowEventName);
+                    Signal(openSettings ? SettingsEventName : ShowEventName);
                     return 0;
                 }
 
@@ -44,9 +48,10 @@ namespace Napkin
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Write("Fatal: " + e.ExceptionObject);
 
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+                using (var settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsEventName))
                 using (var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName))
                 {
-                    Application.Run(new TrayApp(showEvent, quitEvent));
+                    Application.Run(new TrayApp(showEvent, settingsEvent, quitEvent, openSettings));
                 }
                 mutex.ReleaseMutex();
             }

@@ -8,10 +8,13 @@ For back-of-the-napkin notes. A tiny always-on-top, semi-transparent notepad for
 | `Esc` | Hide |
 | `Ctrl+Q` | Quit |
 | `Ctrl+Backspace` | Delete previous word |
+| `Ctrl+,` or click the folded corner | Flip to settings (Esc flips back) |
 | Alt+drag, middle-drag, or drag the margin | Move |
 | Drag edges/corners | Resize |
 
-Tray icon: left-click toggles the pad. Right-click opens a menu with Settings (hotkey, opacity, font, notes file), Open notes folder, Start with Windows, and Quit.
+Settings live on the back of the napkin: hotkey, opacity, font, notes file, start with Windows. Changes apply immediately.
+
+Tray icon: left-click toggles the pad. Right-click for Settings, Open notes folder, Start with Windows, and Quit.
 
 ## Install
 
@@ -30,4 +33,4 @@ No admin rights or SDK needed. `build.ps1` compiles `src\*.cs` with the .NET Fra
 | Log | `%LOCALAPPDATA%\Napkin\napkin.log` |
 | Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Napkin` |
 
-Launching the exe while it's already running shows the existing pad. `Napkin.exe --quit` asks the running copy to save and exit.
+Launching the exe while it's already running shows the existing pad. `Napkin.exe --settings` opens it flipped to the settings side; `Napkin.exe --quit` asks the running copy to save and exit.
