@@ -1,6 +1,6 @@
-# Scratchpad
+# Napkin
 
-A tiny always-on-top, semi-transparent notepad for Windows that lives in the tray.
+For back-of-the-napkin notes. A tiny always-on-top, semi-transparent notepad for Windows that lives in the tray.
 
 | Key | Action |
 | --- | --- |
@@ -24,10 +24,10 @@ No admin rights or SDK needed. `build.ps1` compiles `src\*.cs` with the .NET Fra
 
 | What | Where |
 | --- | --- |
-| Program | `%LOCALAPPDATA%\Programs\Scratchpad\Scratchpad.exe` |
-| Notes | `%APPDATA%\Scratchpad\notes.txt` (UTF-8, atomic saves) |
-| Settings | `%APPDATA%\Scratchpad\settings.json` |
-| Log | `%LOCALAPPDATA%\Scratchpad\scratchpad.log` |
-| Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Scratchpad` |
+| Program | `%LOCALAPPDATA%\Programs\Napkin\Napkin.exe` |
+| Notes | `%APPDATA%\Napkin\notes.txt` (UTF-8, atomic saves) |
+| Settings | `%APPDATA%\Napkin\settings.json` |
+| Log | `%LOCALAPPDATA%\Napkin\napkin.log` |
+| Autostart | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Napkin` |
 
-Launching the exe while it's already running shows the existing pad. `Scratchpad.exe --quit` asks the running copy to save and exit.
+Launching the exe while it's already running shows the existing pad. `Napkin.exe --quit` asks the running copy to save and exit.

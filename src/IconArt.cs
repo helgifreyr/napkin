@@ -5,56 +5,60 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
-namespace Scratchpad
+namespace Napkin
 {
-    /// A small yellow note with three lines. Drawn in code so the tray icon is crisp at any
-    /// DPI, and exported to an .ico at build time for the exe icon.
+    /// A paper napkin with blue scribbles, a folded corner and a coffee ring.
+    /// Drawn in code so the tray icon is crisp at any DPI; exported to an .ico at build time.
     static class IconArt
     {
+        static readonly Color Paper = Color.FromArgb(0xFB, 0xFA, 0xF5);
+        static readonly Color PaperFold = Color.FromArgb(0xDD, 0xDB, 0xD0);
+        static readonly Color PaperEdge = Color.FromArgb(0x7A, 0x7A, 0x72);
+        static readonly Color Coffee = Color.FromArgb(140, 0x9C, 0x6B, 0x3D);
+        static readonly Color Ink = Color.FromArgb(0x2F, 0x5F, 0xD0);
+
+        /// Draws on a 32x32 grid, scaled to the requested size.
         public static Bitmap Render(int size)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.Clear(Color.Transparent);
-                bool smooth = size >= 24;
-                g.SmoothingMode = smooth ? SmoothingMode.AntiAlias : SmoothingMode.None;
-                float s = size / 16f;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                float s = size / 32f;
+                g.ScaleTransform(s, s);
+                float lw = Math.Max(1.2f / s, 1.4f); // outline width in grid units, never under ~1px
 
-                var body = new RectangleF(2 * s, 1 * s, 12 * s - 1, 14 * s - 1);
-                using (GraphicsPath path = RoundedRect(body, smooth ? 2.5f * s : 0))
-                using (var fill = new SolidBrush(Color.FromArgb(0xF2, 0xC9, 0x4C)))
-                using (var edge = new Pen(Color.FromArgb(0x8A, 0x66, 0x14), Math.Max(1f, 0.75f * s)))
+                var sheet = new GraphicsPath();
+                sheet.AddLines(new[] { new PointF(3, 3), new PointF(29, 3), new PointF(29, 21), new PointF(21, 29), new PointF(3, 29) });
+                sheet.CloseFigure();
+                using (var fill = new SolidBrush(Paper)) g.FillPath(fill, sheet);
+
+                // Coffee ring, kept on the paper.
+                g.SetClip(sheet);
+                using (var ring = new Pen(Coffee, lw * 1.6f)) g.DrawArc(ring, 13, 1.5f, 17, 17, 100, 250);
+                g.ResetClip();
+
+                using (var edge = new Pen(PaperEdge, lw))
                 {
-                    g.FillPath(fill, path);
-                    g.DrawPath(edge, path);
+                    g.DrawPath(edge, sheet);
+                    var fold = new GraphicsPath();
+                    fold.AddLines(new[] { new PointF(29, 21), new PointF(21, 21), new PointF(21, 29) });
+                    fold.CloseFigure();
+                    using (var ff = new SolidBrush(PaperFold)) g.FillPath(ff, fold);
+                    g.DrawPath(edge, fold);
                 }
-                // Lines snapped to whole pixels so they stay sharp at every size.
-                g.SmoothingMode = SmoothingMode.None;
-                using (var ink = new Pen(Color.FromArgb(0x3A, 0x3A, 0x3A), (float)Math.Max(1, Math.Round(s))))
+
+                using (var ink = new Pen(Ink, lw * 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 {
-                    float x0 = (float)Math.Round(5 * s), x1 = (float)Math.Round(11 * s) - 1;
-                    for (int i = 0; i < 3; i++)
-                    {
-                        float y = (float)Math.Round((5 + 3 * i) * s);
-                        g.DrawLine(ink, x0, y, x1, y);
-                    }
+                    g.DrawBezier(ink, 7, 11, 9, 7, 11, 15, 13, 10);
+                    g.DrawBezier(ink, 13, 10, 14.5f, 7, 16, 13, 18, 10);
+                    g.DrawLine(ink, 7, 17, 17, 17);
+                    g.DrawLine(ink, 7, 22.5f, 14, 22.5f);
                 }
             }
             return bmp;
-        }
-
-        static GraphicsPath RoundedRect(RectangleF r, float radius)
-        {
-            var p = new GraphicsPath();
-            if (radius <= 0) { p.AddRectangle(r); return p; }
-            float d = radius * 2;
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
         }
 
         public static Icon CreateIcon(int size)

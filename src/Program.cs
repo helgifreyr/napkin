@@ -2,13 +2,13 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Scratchpad
+namespace Napkin
 {
     static class Program
     {
-        const string MutexName = @"Local\FloatingScratchpad"; // same name the PowerShell version used
-        const string ShowEventName = @"Local\FloatingScratchpad.Show";
-        const string QuitEventName = @"Local\FloatingScratchpad.Quit";
+        const string MutexName = @"Local\Napkin";
+        const string ShowEventName = @"Local\Napkin.Show";
+        const string QuitEventName = @"Local\Napkin.Quit";
 
         [STAThread]
         static int Main(string[] args)

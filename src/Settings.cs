@@ -5,9 +5,9 @@ using System.Reflection;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace Scratchpad
+namespace Napkin
 {
-    /// Persisted to %APPDATA%\Scratchpad\settings.json. Every public settable property is saved.
+    /// Persisted to %APPDATA%\Napkin\settings.json. Every public settable property is saved.
     public class Settings
     {
         public int HotkeyModifiers { get; set; }
@@ -15,7 +15,7 @@ namespace Scratchpad
         public double Opacity { get; set; }
         public string FontName { get; set; }
         public float FontSize { get; set; }
-        /// May contain environment variables, e.g. %APPDATA%\Scratchpad\notes.txt
+        /// May contain environment variables, e.g. %APPDATA%\Napkin\notes.txt
         public string NotesPath { get; set; }
         public int WindowX { get; set; }
         public int WindowY { get; set; }
@@ -34,13 +34,35 @@ namespace Scratchpad
 
         public static string DataDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Scratchpad"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Napkin"); }
         }
         public static string FilePath { get { return Path.Combine(DataDir, "settings.json"); } }
         public static string DefaultNotesPath { get { return Path.Combine(DataDir, "notes.txt"); } }
         public static bool Exists { get { return File.Exists(FilePath); } }
 
         public string GetNotesPath() { return Environment.ExpandEnvironmentVariables(NotesPath); }
+
+        /// The app used to be called Scratchpad; carry its data folder over on first run.
+        public static void MigrateFromScratchpad()
+        {
+            string oldDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Scratchpad");
+            if (Directory.Exists(DataDir) || !Directory.Exists(oldDir)) return;
+            try
+            {
+                Directory.Move(oldDir, DataDir);
+                Settings s = Load();
+                if (string.Equals(s.GetNotesPath(), Path.Combine(oldDir, "notes.txt"), StringComparison.OrdinalIgnoreCase))
+                {
+                    s.NotesPath = DefaultNotesPath;
+                    s.Save();
+                }
+                Log.Write("Moved data from " + oldDir + " to " + DataDir);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Couldn't move data from " + oldDir + ": " + ex.Message);
+            }
+        }
 
         public static Settings Load()
         {

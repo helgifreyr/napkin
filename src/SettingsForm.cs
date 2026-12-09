@@ -3,7 +3,7 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 
-namespace Scratchpad
+namespace Napkin
 {
     class SettingsForm : Form
     {
@@ -33,7 +33,7 @@ namespace Scratchpad
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "Scratchpad settings";
+            Text = "Napkin settings";
             Icon = IconArt.CreateIcon(32);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -209,7 +209,7 @@ namespace Scratchpad
             }
             if (error != null)
             {
-                MessageBox.Show(this, error, "Scratchpad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, error, "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         }

@@ -5,7 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Scratchpad
+namespace Napkin
 {
     /// Owns the tray icon, the pad window and the settings dialog. No main form: the app
     /// lives in the tray until Quit.
@@ -21,6 +21,7 @@ namespace Scratchpad
 
         public TrayApp(EventWaitHandle showEvent, EventWaitHandle quitEvent)
         {
+            Settings.MigrateFromScratchpad();
             bool firstRun = !Settings.Exists;
             settings = Settings.Load();
             if (firstRun)
@@ -36,7 +37,7 @@ namespace Scratchpad
             {
                 MessageBox.Show(Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) +
                                 " is already used by another app.\nPick another hotkey from the tray icon's Settings.",
-                                "Scratchpad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
 
             var menu = new ContextMenuStrip();
@@ -80,7 +81,7 @@ namespace Scratchpad
 
         void UpdateTrayText()
         {
-            string text = "Scratchpad (" + Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ")";
+            string text = "Napkin (" + Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ")";
             tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
         }
 
@@ -116,7 +117,7 @@ namespace Scratchpad
                     pad.RegisterHotkey(settings.HotkeyModifiers, settings.HotkeyKey);
                     MessageBox.Show(Hotkeys.Describe(d.HotkeyModifiers, d.HotkeyKey) + " is already used by another app. Keeping " +
                                     Hotkeys.Describe(settings.HotkeyModifiers, settings.HotkeyKey) + ".",
-                                    "Scratchpad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                    "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
 

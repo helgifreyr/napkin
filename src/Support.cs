@@ -6,7 +6,7 @@ using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace Scratchpad
+namespace Napkin
 {
     static class Native
     {
@@ -31,8 +31,8 @@ namespace Scratchpad
     static class Log
     {
         static readonly string Dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Scratchpad");
-        public static readonly string FilePath = Path.Combine(Dir, "scratchpad.log");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Napkin");
+        public static readonly string FilePath = Path.Combine(Dir, "napkin.log");
 
         public static void Write(string message)
         {
@@ -107,7 +107,7 @@ namespace Scratchpad
     static class Autostart
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string ValueName = "Scratchpad";
+        const string ValueName = "Napkin";
 
         static string Command { get { return "\"" + Application.ExecutablePath + "\""; } }
 

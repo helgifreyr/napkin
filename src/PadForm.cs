@@ -5,7 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace Scratchpad
+namespace Napkin
 {
     /// The floating, borderless, always-on-top note window.
     class PadForm : Form
@@ -28,7 +28,7 @@ namespace Scratchpad
         {
             this.settings = settings;
 
-            Text = "Scratchpad";
+            Text = "Napkin";
             FormBorderStyle = FormBorderStyle.None;
             TopMost = true;
             ShowInTaskbar = false;
@@ -206,7 +206,7 @@ namespace Scratchpad
                     Log.Write("Couldn't read notes, saving disabled to protect the file: " + last.Message);
                     MessageBox.Show("Couldn't read " + path + ":\n" + last.Message +
                                     "\n\nSaving is disabled until the next restart so the file isn't overwritten.",
-                                    "Scratchpad", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                    "Napkin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
             loading = true;

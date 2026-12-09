@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Builds bin\Scratchpad.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
+# Builds bin\Napkin.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
 # No SDK or runtime install needed.
 $ErrorActionPreference = 'Stop'
 
@@ -8,8 +8,8 @@ if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc (.NET Framework 4.
 
 $srcDir  = Join-Path $PSScriptRoot 'src'
 $binDir  = Join-Path $PSScriptRoot 'bin'
-$exe     = Join-Path $binDir 'Scratchpad.exe'
-$ico     = Join-Path $binDir 'Scratchpad.ico'
+$exe     = Join-Path $binDir 'Napkin.exe'
+$ico     = Join-Path $binDir 'Napkin.ico'
 $sources = (Get-ChildItem $srcDir -Filter *.cs).FullName
 New-Item -ItemType Directory -Force $binDir | Out-Null
 
