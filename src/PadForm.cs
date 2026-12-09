@@ -19,6 +19,14 @@ namespace Napkin
         readonly BackSide back;
         readonly FlipOverlay overlay;
         readonly Timer saveTimer;
+        readonly Timer boundsTimer; // saves the layout shortly after a move/resize
+        readonly Timer undoTimer;   // groups typing into undo steps
+        readonly UndoHistory history = new UndoHistory();
+        readonly VimEngine vim;
+        readonly Label vimStatus;
+        bool applying;              // the text box is being changed by Napkin, not by typing
+        bool placing;               // the window is being positioned by Napkin, not by the user
+        int shownSelStart = -1, shownSelLength = -1;
         Font padFont;
         bool dirty, loading, quitting;
         bool saveBlocked; // set when the notes file exists but couldn't be read; avoids overwriting it
@@ -63,25 +71,57 @@ namespace Napkin
                 WordWrap = true,
                 MaxLength = 0, // default is 32767 chars, which silently stops input on long notes
             };
+            vimStatus = new Label
+            {
+                Dock = DockStyle.Bottom,
+                AutoSize = false,
+                BackColor = Theme.Paper,
+                ForeColor = Theme.Dim,
+                Font = Theme.UiFont(9f),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Visible = false,
+            };
+            vimStatus.Height = vimStatus.Font.Height + 4;
+            vim = new VimEngine(history)
+            {
+                GetClipboard = ReadClipboard,
+                SetClipboard = WriteClipboard,
+                MoveScreenLine = MoveScreenLine,
+            };
             back = new BackSide(settings, this) { Visible = false };
             overlay = new FlipOverlay();
             overlay.Finished += delegate { FocusSide(); };
             Controls.Add(box);
+            Controls.Add(vimStatus); // docks along the bottom, below the text
             Controls.Add(back);
             Controls.Add(overlay);
             ApplyAppearance();
 
             saveTimer = new Timer { Interval = 500 };
             saveTimer.Tick += delegate { SaveNotes(); };
+            undoTimer = new Timer { Interval = 1000 };
+            undoTimer.Tick += delegate { undoTimer.Stop(); history.Checkpoint(box.Text, box.SelectionStart); };
+            boundsTimer = new Timer { Interval = 600 };
+            boundsTimer.Tick += delegate { boundsTimer.Stop(); RememberBounds(); };
             box.TextChanged += delegate
             {
                 if (loading) return;
                 dirty = true;
                 saveTimer.Stop();
                 saveTimer.Start();
+                if (!applying && !(VimOn && vim.Mode == VimMode.Insert))
+                {
+                    undoTimer.Stop();
+                    undoTimer.Start();
+                }
             };
             box.KeyDown += OnBoxKeyDown;
-            foreach (Control c in new Control[] { this, box, back })
+            box.KeyPress += OnBoxKeyPress;
+            box.MouseUp += delegate
+            {
+                if (VimOn && vim.Mode != VimMode.Insert) BeginInvoke(new Action(delegate { SyncVimFromBox(); RenderVim(); }));
+            };
+            foreach (Control c in new Control[] { this, box, back, vimStatus })
             {
                 c.MouseDown += OnDragDown;
                 c.MouseMove += OnDragMove;
@@ -89,6 +129,7 @@ namespace Napkin
             }
 
             LoadNotes(settings.GetNotesPath());
+            ApplyVimMode();
         }
 
         Rectangle InitialBounds()
@@ -118,10 +159,37 @@ namespace Napkin
             return new Rectangle(wa.X + (wa.Width - size.Width) / 2, wa.Y + (wa.Height - size.Height) / 2, size.Width, size.Height);
         }
 
-        /// After a monitor is unplugged or rearranged, bring the napkin back to where the mouse is.
-        void EnsureOnScreen()
+        /// Puts the napkin where it was last left. If that spot isn't on any screen right now (a monitor is
+        /// unplugged, or not ready yet at logon), shows it where the mouse is, without forgetting the saved spot.
+        void PlaceWindow()
         {
-            if (!IsOnScreen(Bounds)) Bounds = Centered(Screen.FromPoint(Cursor.Position).WorkingArea, Size);
+            placing = true;
+            try
+            {
+                Rectangle saved = new Rectangle(settings.WindowX, settings.WindowY, settings.WindowWidth, settings.WindowHeight);
+                if (saved.Width > 0 && saved.Height > 0 && IsOnScreen(saved)) Bounds = saved;
+                else if (!IsOnScreen(Bounds)) Bounds = Centered(Screen.FromPoint(Cursor.Position).WorkingArea, Size);
+            }
+            finally { placing = false; }
+        }
+
+        protected override void OnMove(EventArgs e)
+        {
+            base.OnMove(e);
+            LayoutChanged();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutChanged();
+        }
+
+        void LayoutChanged()
+        {
+            if (placing || !Visible || boundsTimer == null || WindowState != FormWindowState.Normal) return;
+            boundsTimer.Stop();
+            boundsTimer.Start();
         }
 
         public void EnsureHandle()
@@ -226,7 +294,7 @@ namespace Napkin
 
         public void ShowPad()
         {
-            if (!Visible) EnsureOnScreen();
+            if (!Visible) PlaceWindow();
             Show();
             Activate();
             Native.SetForegroundWindow(Handle);
@@ -243,7 +311,7 @@ namespace Napkin
         {
             SaveNotes();
             if (ShowingBack) settings.Save();
-            RememberBounds();
+            if (boundsTimer.Enabled) { boundsTimer.Stop(); RememberBounds(); }
             Hide();
             if (overlay.Running) overlay.Stop();
             if (ShowingBack) SetSide(false); // always reopen on the notes side
@@ -268,6 +336,7 @@ namespace Napkin
         {
             back.Visible = toBack;
             box.Visible = !toBack;
+            vimStatus.Visible = !toBack && VimOn;
             FocusSide();
         }
 
@@ -311,7 +380,7 @@ namespace Napkin
                 HidePad();
                 return;
             }
-            RememberBounds();
+            if (boundsTimer.Enabled) { boundsTimer.Stop(); RememberBounds(); }
             SaveNotes();
             if (dirty)
             {
@@ -382,6 +451,9 @@ namespace Napkin
             box.Text = text;
             box.ReadOnly = saveBlocked;
             loading = false;
+            history.Reset(text, 0);
+            vim.Load(text, 0);
+            if (VimOn) RenderVim();
             dirty = false;
             SetSaveFailing(false, null);
             Invalidate(DogEarRect);
@@ -515,10 +587,15 @@ namespace Napkin
 
         void OnBoxKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape)
+            if (e.Control && !e.Alt && e.KeyCode == Keys.Z)
             {
                 e.SuppressKeyPress = true;
-                HidePad();
+                UndoRedo(e.Shift);
+            }
+            else if (e.Control && !e.Alt && e.KeyCode == Keys.Y)
+            {
+                e.SuppressKeyPress = true;
+                UndoRedo(true);
             }
             else if (e.Control && e.KeyCode == Keys.Q)
             {
@@ -536,12 +613,199 @@ namespace Napkin
                 e.SuppressKeyPress = true;
                 box.SelectAll();
             }
+            else if (VimOn && VimKeyDown(e))
+            {
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                HidePad();
+            }
             else if (e.Control && e.KeyCode == Keys.Back)
             {
                 // The classic TextBox inserts a junk character for Ctrl+Backspace.
                 e.SuppressKeyPress = true;
+                UndoBoundary();
                 DeletePreviousWord();
             }
+            else if (e.KeyCode == Keys.Enter || (e.Control && (e.KeyCode == Keys.V || e.KeyCode == Keys.X)))
+            {
+                UndoBoundary(); // a new line, paste or cut starts a new undo step
+            }
+        }
+
+        // ---- Undo ------------------------------------------------------------------------
+
+        void UndoBoundary()
+        {
+            if (VimOn && vim.Mode == VimMode.Insert) return; // Vim: one undo step per insert
+            undoTimer.Stop();
+            history.Checkpoint(box.Text, box.SelectionStart);
+        }
+
+        void UndoRedo(bool redo)
+        {
+            if (box.ReadOnly) return;
+            undoTimer.Stop();
+            Snap s;
+            bool ok = redo ? history.Redo(box.Text, box.SelectionStart, out s) : history.Undo(box.Text, box.SelectionStart, out s);
+            if (!ok) return;
+            if (VimOn)
+            {
+                vim.Load(s.Text, s.Caret);
+                RenderVim();
+                return;
+            }
+            applying = true;
+            try { SetBoxText(s.Text); box.Select(s.Caret, 0); box.ScrollToCaret(); }
+            finally { applying = false; }
+        }
+
+        /// Changes the text box to newText by replacing only the part that differs, so the view doesn't jump.
+        void SetBoxText(string newText)
+        {
+            string old = box.Text;
+            if (old == newText) return;
+            int max = Math.Min(old.Length, newText.Length), pre = 0, suf = 0;
+            while (pre < max && old[pre] == newText[pre]) pre++;
+            while (suf < max - pre && old[old.Length - 1 - suf] == newText[newText.Length - 1 - suf]) suf++;
+            while (pre > 0 && old[pre - 1] == '\r') pre--;            // never split a \r\n pair
+            while (suf > 0 && old[old.Length - suf] == '\n') suf--;
+            box.Select(pre, old.Length - pre - suf);
+            box.SelectedText = newText.Substring(pre, newText.Length - pre - suf);
+        }
+
+        // ---- Vim mode --------------------------------------------------------------------
+
+        bool VimOn { get { return settings.VimKeys; } }
+
+        /// Called when the setting is toggled (and at startup).
+        public void ApplyVimMode()
+        {
+            vimStatus.Visible = VimOn && !ShowingBack;
+            if (VimOn)
+            {
+                vim.Load(box.Text, box.SelectionStart);
+                RenderVim();
+            }
+            else
+            {
+                box.Select(box.SelectionStart, 0);
+            }
+        }
+
+        /// Keys that don't type a character. Printable keys arrive in OnBoxKeyPress.
+        bool VimKeyDown(KeyEventArgs e)
+        {
+            bool esc = e.KeyCode == Keys.Escape || (e.Control && e.KeyCode == Keys.OemOpenBrackets);
+            if (vim.Mode == VimMode.Insert)
+            {
+                if (!esc) return false; // the text box does the typing
+                vim.SyncInsert(box.Text, box.SelectionStart);
+                vim.Key("<Esc>");
+                RenderVim();
+                return true;
+            }
+            string tok = null;
+            if (esc) tok = "<Esc>";
+            else if (e.Control && e.KeyCode == Keys.R) tok = "<C-r>";
+            else if (e.Control || e.Alt) return false;
+            else
+            {
+                switch (e.KeyCode)
+                {
+                    case Keys.Enter: tok = "<CR>"; break;
+                    case Keys.Back: tok = "<BS>"; break;
+                    case Keys.Delete: tok = "<Del>"; break;
+                    case Keys.Left: tok = "<Left>"; break;
+                    case Keys.Right: tok = "<Right>"; break;
+                    case Keys.Up: tok = "<Up>"; break;
+                    case Keys.Down: tok = "<Down>"; break;
+                    case Keys.Home: tok = "<Home>"; break;
+                    case Keys.End: tok = "<End>"; break;
+                }
+            }
+            if (tok == null) return false;
+            SyncVimFromBox();
+            if (!vim.Key(tok)) { HidePad(); return true; } // Esc with nothing pending hides, as without Vim
+            RenderVim();
+            return true;
+        }
+
+        void OnBoxKeyPress(object sender, KeyPressEventArgs e)
+        {
+            if (!VimOn || vim.Mode == VimMode.Insert) return;
+            if (e.KeyChar < ' ')
+            {
+                // Let Ctrl+C/V/X through to the text box; swallow keys that would type.
+                e.Handled = e.KeyChar == '\t' || e.KeyChar == '\r' || e.KeyChar == '\n' || e.KeyChar == '\b' || e.KeyChar == (char)27;
+                return;
+            }
+            e.Handled = true;
+            if (box.ReadOnly) return;
+            SyncVimFromBox();
+            vim.Key(e.KeyChar.ToString());
+            RenderVim();
+        }
+
+        /// Picks up anything that changed in the text box outside Vim: clicks, mouse selections, paste.
+        void SyncVimFromBox()
+        {
+            string t = box.Text;
+            int ss = box.SelectionStart, sl = box.SelectionLength;
+            if (t != vim.Text)
+            {
+                vim.Load(t, ss);
+                if (sl > 1) vim.SelectVisual(ss, ss + sl - 1);
+                return;
+            }
+            if (ss == shownSelStart && sl == shownSelLength) return;
+            if (sl > 1) vim.SelectVisual(ss, ss + sl - 1);
+            else vim.MoveTo(ss);
+        }
+
+        void RenderVim()
+        {
+            applying = true;
+            try
+            {
+                SetBoxText(vim.Text);
+                int start, length;
+                vim.GetSelection(out start, out length);
+                box.Select(start, length);
+                box.ScrollToCaret();
+            }
+            finally { applying = false; }
+            shownSelStart = box.SelectionStart;
+            shownSelLength = box.SelectionLength;
+            vimStatus.Text = vim.Status;
+        }
+
+        /// gj/gk: up or down one line as wrapped on screen.
+        int MoveScreenLine(int pos, int delta)
+        {
+            int line = box.GetLineFromCharIndex(pos);
+            int target = line + delta;
+            if (target < 0) return -1;
+            int ts = box.GetFirstCharIndexFromLine(target);
+            if (ts < 0) return -1;
+            int col = pos - box.GetFirstCharIndexFromLine(line);
+            int te = box.GetFirstCharIndexFromLine(target + 1);
+            if (te < 0) te = box.TextLength;
+            return Math.Min(ts + col, Math.Max(ts, te - 1));
+        }
+
+        static string ReadClipboard()
+        {
+            try { return Clipboard.ContainsText() ? Clipboard.GetText() : null; }
+            catch { return null; }
+        }
+
+        static void WriteClipboard(string text)
+        {
+            try { Clipboard.SetText(text); }
+            catch (Exception ex) { Log.Write("Couldn't set clipboard: " + ex.Message); }
         }
 
         void DeletePreviousWord()

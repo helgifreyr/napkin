@@ -15,7 +15,7 @@ namespace Napkin
         readonly TextBox hotkeyBox;
         readonly Label hotkeyHint, fontSize;
         readonly InkSlider opacity;
-        readonly InkLink fontName, notesLink, autostartToggle;
+        readonly InkLink fontName, notesLink, autostartToggle, vimToggle;
 
         public BackSide(Settings settings, PadForm pad)
         {
@@ -92,6 +92,15 @@ namespace Napkin
             notesLink = new InkLink("", OnChooseNotes) { AutoSize = false, AutoEllipsis = true, Dock = DockStyle.Fill, Height = Font.Height + 8 };
             AddRow(grid, "notes", notesLink);
 
+            vimToggle = new InkLink("", delegate
+            {
+                settings.VimKeys = !settings.VimKeys;
+                settings.Save();
+                pad.ApplyVimMode();
+                UpdateValues();
+            });
+            AddRow(grid, "keys", vimToggle);
+
             autostartToggle = new InkLink("", delegate { Autostart.Set(!Autostart.IsEnabled); UpdateValues(); });
             AddRow(grid, "startup", autostartToggle);
 
@@ -136,6 +145,7 @@ namespace Napkin
             fontName.Text = settings.FontName;
             fontSize.Text = settings.FontSize + "pt";
             notesLink.Text = ShortPath(settings.GetNotesPath());
+            vimToggle.Text = (settings.VimKeys ? "[x]" : "[ ]") + " vim mode";
             autostartToggle.Text = (Autostart.IsEnabled ? "[x]" : "[ ]") + " start with windows";
         }
 

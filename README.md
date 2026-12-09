@@ -12,7 +12,24 @@ For back-of-the-napkin notes. A tiny always-on-top, semi-transparent notepad for
 | Alt+drag, middle-drag, or drag the margin | Move |
 | Drag edges/corners | Resize |
 
-Settings live on the back of the napkin: hotkey, opacity, font, notes file, start with Windows. Changes apply immediately.
+Settings live on the back of the napkin: hotkey, opacity, font, notes file, vim mode, start with Windows. Changes apply immediately. The napkin remembers its size and position (saved as soon as you move or resize it).
+
+`Ctrl+Z` / `Ctrl+Y` undo and redo many steps, not just one.
+
+## Vim mode
+
+Off by default; turn it on with "[ ] vim mode" on the back of the napkin. The napkin opens in normal mode and shows the mode along the bottom.
+
+| | |
+| --- | --- |
+| Modes | `i a I A o O`, `v V`, `Esc` / `Ctrl+[` back to normal. `Esc` in normal mode hides the napkin |
+| Motions | `h j k l w W b B e E 0 ^ $ gg G f F t T ; , { } + -`, `gj gk` (screen lines), counts (`3w`, `d2w`) |
+| Operators | `d c y` with any motion or text object, `dd cc yy`, `x X s S D C Y p P r J ~` |
+| Text objects | `iw aw iW aW i" a" i' a' i( a( ib i{ a{ iB i[ a[ i< a< ip ap` |
+| Search | `/` `?` then `Enter`, `n N`, `* #` (plain text, smartcase, wraps) |
+| Other | `u` / `Ctrl+R` undo and redo, `.` repeats the last change |
+
+Yank and delete go to the Windows clipboard, and `p` pastes whatever is on it, so copying between Napkin and other apps just works. Not supported: macros, marks, named registers, `:` commands.
 
 Tray icon: left-click toggles the pad. Right-click for Settings, Open notes folder, Start with Windows, and Quit.
 

@@ -17,6 +17,8 @@ namespace Napkin
         public float FontSize { get; set; }
         /// May contain environment variables, e.g. %APPDATA%\Napkin\notes.txt
         public string NotesPath { get; set; }
+        /// Vim-style modal editing in the notes box.
+        public bool VimKeys { get; set; }
         public int WindowX { get; set; }
         public int WindowY { get; set; }
         public int WindowWidth { get; set; }
